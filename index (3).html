@@ -1,0 +1,1230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#2B2420" />
+  <title>Villa Operations · Pietro &amp; Luisa</title>
+  <meta name="description" content="Operations dashboard for Villa Pietro and Villa Luisa — walkthrough notes, maintenance schedule, pre-check-in checklist." />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,400&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    html, body {
+      background: #F5F0E6;
+      color: #2B2420;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    body { font-family: 'DM Sans', system-ui, sans-serif; }
+    .serif { font-family: 'Fraunces', 'Georgia', serif; font-optical-sizing: auto; }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+    * { -webkit-tap-highlight-color: transparent; }
+    input, select, textarea, button { font-family: inherit; }
+    input:focus, select:focus, textarea:focus { outline: none; }
+    .chip { transition: all 0.15s ease; }
+    .chip:active { transform: scale(0.96); }
+    .grain::before {
+      content: '';
+      position: absolute; inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.15'/%3E%3C/svg%3E");
+      pointer-events: none; opacity: 0.4; mix-blend-mode: multiply;
+    }
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    details > summary { list-style: none; cursor: pointer; }
+    details > summary::-webkit-details-marker { display: none; }
+    .no-print-scrollbar::-webkit-scrollbar { display: none; }
+    .no-print-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body>
+  <noscript>This dashboard requires JavaScript. Please enable it to continue.</noscript>
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useEffect, useRef, useMemo } = React;
+
+    /* ============================================================
+       STORAGE — localStorage wrapper (mirrors Claude window.storage shape)
+    ============================================================ */
+    const storage = {
+      async get(key) {
+        try {
+          const v = localStorage.getItem(key);
+          return v === null ? null : { key, value: v };
+        } catch { return null; }
+      },
+      async set(key, value) {
+        try {
+          localStorage.setItem(key, value);
+          return { key, value };
+        } catch { return null; }
+      },
+    };
+
+    const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    const todayISO = () => new Date().toISOString().slice(0, 10);
+    const daysBetween = (a, b) => Math.floor((new Date(b) - new Date(a)) / 86400000);
+
+    /* ============================================================
+       ICONS — inline SVGs (avoid CDN icon library complexity)
+    ============================================================ */
+    const SVG = ({ size = 16, children, ...rest }) => (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+           stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...rest}>
+        {children}
+      </svg>
+    );
+    const I = {
+      Plus:        (p) => <SVG {...p}><path d="M12 5v14M5 12h14"/></SVG>,
+      Trash:       (p) => <SVG {...p}><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></SVG>,
+      Check:       (p) => <SVG {...p}><polyline points="20 6 9 17 4 12"/></SVG>,
+      Copy:        (p) => <SVG {...p}><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></SVG>,
+      Download:    (p) => <SVG {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></SVG>,
+      Chevron:     (p) => <SVG {...p}><polyline points="6 9 12 15 18 9"/></SVG>,
+      Edit:        (p) => <SVG {...p}><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></SVG>,
+      X:           (p) => <SVG {...p}><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></SVG>,
+      Loader:      (p) => <SVG {...p}><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.76" y2="7.76"/><line x1="16.24" y1="16.24" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.76" y2="16.24"/><line x1="16.24" y1="7.76" x2="19.07" y2="4.93"/></SVG>,
+      Filter:      (p) => <SVG {...p}><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></SVG>,
+      Alert:       (p) => <SVG {...p}><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></SVG>,
+      Clock:       (p) => <SVG {...p}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></SVG>,
+      CheckCircle: (p) => <SVG {...p}><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></SVG>,
+      Calendar:    (p) => <SVG {...p}><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></SVG>,
+      Rotate:      (p) => <SVG {...p}><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></SVG>,
+      Crown:       (p) => <SVG {...p}><path d="M2 4l3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></SVG>,
+      Home:        (p) => <SVG {...p}><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></SVG>,
+      Wrench:      (p) => <SVG {...p}><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></SVG>,
+      Clipboard:   (p) => <SVG {...p}><path d="M9 2h6a1 1 0 0 1 1 1v2H8V3a1 1 0 0 1 1-1z"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><polyline points="9 14 11 16 15 12"/></SVG>,
+    };
+
+    /* ============================================================
+       SHARED — toast hook
+    ============================================================ */
+    const useToast = () => {
+      const [msg, setMsg] = useState('');
+      const show = (m) => { setMsg(m); setTimeout(() => setMsg(''), 1800); };
+      return [msg, show];
+    };
+
+    /* ============================================================
+       TYPES (shared chip palette for walkthrough trackers)
+    ============================================================ */
+    const TYPES = [
+      { id: 'buy',   label: 'Buy',   color: '#8B3A2F', bg: '#F3E3DE' },
+      { id: 'clean', label: 'Clean', color: '#5F6E35', bg: '#E8EAD8' },
+      { id: 'fix',   label: 'Fix',   color: '#A87327', bg: '#F2E6CE' },
+      { id: 'info',  label: 'Info',  color: '#3F5D6B', bg: '#DCE5EA' },
+      { id: 'label', label: 'Label', color: '#6B5A7A', bg: '#E4DEE8' },
+    ];
+
+    const WALK_CATEGORIES = [
+      'Amenities', 'Signage', 'Cleaning', 'Keys', 'Linens & Towels',
+      'Kitchen', 'Bedrooms', 'Outdoor', 'Maintenance',
+      'UTV / Side-by-side', 'Guest Experience', 'Info / Listing', 'Other',
+    ];
+
+    /* ============================================================
+       SEED DATA — preserves all items from Claude artifacts
+    ============================================================ */
+    const PIETRO_SEEDS = {
+      1:  [
+        { text: 'Confirm pool type — salt vs chlorinated', category: 'Amenities', type: 'info' },
+        { text: 'Name the rooms for Airbnb listing', category: 'Info / Listing', type: 'info' },
+        { text: 'Foot-rinse sign for guests coming up from the beach', category: 'Signage', type: 'buy' },
+        { text: 'Clean stove (including stove window)', category: 'Cleaning', type: 'clean' },
+        { text: 'Deep clean kitchen overall', category: 'Cleaning', type: 'clean' },
+        { text: 'Lanyard for UTV keys + missing-info tag', category: 'Keys', type: 'buy' },
+        { text: 'Label door keys', category: 'Keys', type: 'label' },
+        { text: 'Pool towels', category: 'Linens & Towels', type: 'buy' },
+        { text: 'Lower bedroom — only 2 towels, need more', category: 'Linens & Towels', type: 'buy' },
+      ],
+      2:  [
+        { text: 'Blankets for lounge couches', category: 'Linens & Towels', type: 'buy' },
+        { text: 'Main kitchen chairs — tidy before check-in', category: 'Kitchen', type: 'clean' },
+        { text: 'Outdoor bar stools — tidy before check-in', category: 'Outdoor', type: 'clean' },
+        { text: 'Pool chairs — tidy before check-in', category: 'Outdoor', type: 'clean' },
+        { text: 'Pool lounge chair cushions look very dirty — deep clean', category: 'Outdoor', type: 'clean' },
+        { text: 'Pool chairs placed unevenly — straighten & arrange', category: 'Outdoor', type: 'fix' },
+        { text: 'Boogie boards — organize neatly', category: 'Outdoor', type: 'fix' },
+        { text: 'Pool toys — organize neatly', category: 'Outdoor', type: 'fix' },
+      ],
+      3:  [
+        { text: 'Beach toy storage nook (left side under pool) — organize like a little bodega; currently construction-zone messy', category: 'Outdoor', type: 'fix' },
+        { text: 'Mud / concrete splatter beside outdoor BBQ — clean up', category: 'Outdoor', type: 'clean' },
+        { text: 'Brush infinity pool perimeter (drain channel) — algae forming', category: 'Outdoor', type: 'clean' },
+      ],
+      4:  [
+        { text: 'Concierge SOP — collect guest feedback, encourage 5-star reviews, explain why they matter', category: 'Guest Experience', type: 'info' },
+      ],
+      5:  [
+        { text: 'Kitchen stools — clean', category: 'Kitchen', type: 'clean' },
+      ],
+      6:  [
+        { text: 'Larger beach & pool towels — upgrade current size', category: 'Linens & Towels', type: 'buy' },
+        { text: 'Poolside mini fridge — fully stock (define par list + restock cadence)', category: 'Amenities', type: 'buy' },
+      ],
+      7:  [
+        { text: 'Add mirror to side-by-side (UTV)', category: 'UTV / Side-by-side', type: 'fix' },
+        { text: 'Instruction manual for UTV renters — create & print', category: 'UTV / Side-by-side', type: 'info' },
+      ],
+      8:  [
+        { text: 'Twinkle lights for lower tree — night ambiance', category: 'Outdoor', type: 'buy' },
+        { text: 'Lanterns for lower tree — night ambiance', category: 'Outdoor', type: 'buy' },
+      ],
+      9:  [
+        { text: 'Yoga mats', category: 'Amenities', type: 'buy' },
+        { text: 'Add more hooks in the shower', category: 'Maintenance', type: 'fix' },
+        { text: 'Drying rack — so guests stop hanging wet items on railings', category: 'Outdoor', type: 'buy' },
+      ],
+      10: [
+        { text: 'Outdoor shower drain — unclog', category: 'Maintenance', type: 'fix' },
+        { text: 'Bigger dehumidifier for lower bedroom', category: 'Bedrooms', type: 'buy' },
+      ],
+    };
+
+    const LUISA_SEEDS = {
+      1: [
+        { text: 'Outdoor cushions — wash', category: 'Outdoor', type: 'clean' },
+        { text: 'Beach & pool towels — stock ready for guests', category: 'Linens & Towels', type: 'buy' },
+        { text: 'Towel station for outdoor area — create / install', category: 'Outdoor', type: 'fix' },
+        { text: 'Dirty-towel bin for outside area', category: 'Outdoor', type: 'buy' },
+        { text: 'Repaint pool stools (annual / biannual cadence)', category: 'Maintenance', type: 'fix' },
+        { text: 'New base(s) for outdoor umbrellas', category: 'Outdoor', type: 'buy' },
+      ],
+    };
+
+    const PRECHECKIN_SEEDS = {
+      1: [
+        { task: 'Dust everything thoroughly', role: 'Housekeeping', property: 'both', notes: '' },
+        { task: 'Open all pool umbrellas', role: 'Grounds & Pool', property: 'both', notes: '' },
+        { task: 'Place all chairs properly', role: 'Grounds & Pool', property: 'both', notes: '' },
+        { task: 'Wash, fuel & inspect UTVs', role: 'UTV & Maintenance', property: 'both', notes: 'End-of-stay task — must be ready before next arrival' },
+        { task: 'Walk entire property — spot issues, delegate to correct staff', role: 'Concierge', property: 'both', notes: 'Final supervisor pass before guest arrival' },
+      ],
+    };
+
+    /* ============================================================
+       WALKTHROUGH TRACKER — used for both Pietro and Luisa
+    ============================================================ */
+    const WalkthroughTracker = ({ config }) => {
+      const { name, accentDark, accentLight, storageKey, versionKey, seedBatches, seedVersion } = config;
+
+      const [items, setItems] = useState([]);
+      const [loaded, setLoaded] = useState(false);
+      const [text, setText] = useState('');
+      const [category, setCategory] = useState('Amenities');
+      const [type, setType] = useState('info');
+      const [filter, setFilter] = useState('open');
+      const [editingId, setEditingId] = useState(null);
+      const [editText, setEditText] = useState('');
+      const [collapsed, setCollapsed] = useState({});
+      const [toast, showToast] = useToast();
+      const saveTimer = useRef(null);
+
+      useEffect(() => {
+        (async () => {
+          try {
+            let current = [];
+            const res = await storage.get(storageKey);
+            if (res && res.value) { try { current = JSON.parse(res.value); } catch {} }
+
+            let storedVersion = 0;
+            const vRes = await storage.get(versionKey);
+            if (vRes && vRes.value) storedVersion = parseInt(vRes.value, 10) || 0;
+            if (current.length > 0 && storedVersion === 0) storedVersion = 1;
+
+            if (storedVersion < seedVersion) {
+              const existing = new Set(current.map(i => i.text));
+              for (let v = storedVersion + 1; v <= seedVersion; v++) {
+                (seedBatches[v] || []).forEach(s => {
+                  if (!existing.has(s.text)) {
+                    current.push({ id: uid(), done: false, ...s });
+                    existing.add(s.text);
+                  }
+                });
+              }
+              await storage.set(storageKey, JSON.stringify(current));
+              await storage.set(versionKey, String(seedVersion));
+            }
+            setItems(current);
+          } catch {
+            setItems(Object.values(seedBatches).flat().map(s => ({ id: uid(), done: false, ...s })));
+          } finally {
+            setLoaded(true);
+          }
+        })();
+      }, [storageKey, versionKey, seedVersion]);
+
+      useEffect(() => {
+        if (!loaded) return;
+        clearTimeout(saveTimer.current);
+        saveTimer.current = setTimeout(() => storage.set(storageKey, JSON.stringify(items)), 200);
+      }, [items, loaded, storageKey]);
+
+      const addItem = () => {
+        const t = text.trim();
+        if (!t) return;
+        setItems(prev => [...prev, { id: uid(), text: t, category, type, done: false }]);
+        setText('');
+      };
+
+      const toggleDone   = (id) => setItems(prev => prev.map(i => i.id === id ? { ...i, done: !i.done } : i));
+      const deleteItem   = (id) => setItems(prev => prev.filter(i => i.id !== id));
+      const startEdit    = (item) => { setEditingId(item.id); setEditText(item.text); };
+      const saveEdit     = () => { if (!editText.trim()) return; setItems(prev => prev.map(i => i.id === editingId ? { ...i, text: editText.trim() } : i)); setEditingId(null); setEditText(''); };
+      const changeType   = (id, t) => setItems(prev => prev.map(i => i.id === id ? { ...i, type: t } : i));
+      const changeCat    = (id, c) => setItems(prev => prev.map(i => i.id === id ? { ...i, category: c } : i));
+      const toggleSect   = (c) => setCollapsed(prev => ({ ...prev, [c]: !prev[c] }));
+
+      const filtered = items.filter(i => filter === 'all' ? true : filter === 'open' ? !i.done : i.done);
+      const grouped = WALK_CATEGORIES.reduce((acc, c) => {
+        const list = filtered.filter(i => i.category === c);
+        if (list.length) acc[c] = list;
+        return acc;
+      }, {});
+
+      const openCount = items.filter(i => !i.done).length;
+      const doneCount = items.filter(i => i.done).length;
+
+      const copyAsText = async () => {
+        const lines = [`VILLA ${name.toUpperCase()} — Walkthrough Notes`, ''];
+        WALK_CATEGORIES.forEach(c => {
+          const list = items.filter(i => i.category === c);
+          if (!list.length) return;
+          lines.push(c.toUpperCase());
+          list.forEach(i => {
+            const m = i.done ? '[x]' : '[ ]';
+            const t = TYPES.find(t => t.id === i.type)?.label || '';
+            lines.push(`  ${m} ${i.text}${t ? ` · ${t}` : ''}`);
+          });
+          lines.push('');
+        });
+        try { await navigator.clipboard.writeText(lines.join('\n')); showToast('Copied to clipboard'); }
+        catch { showToast('Copy failed'); }
+      };
+
+      const downloadCSV = () => {
+        const esc = (s) => `"${String(s).replace(/"/g, '""')}"`;
+        const rows = [['Category', 'Item', 'Type', 'Status']];
+        items.forEach(i => rows.push([
+          i.category, i.text,
+          TYPES.find(t => t.id === i.type)?.label || '',
+          i.done ? 'Done' : 'Open',
+        ]));
+        const csv = rows.map(r => r.map(esc).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `villa-${name.toLowerCase()}-walkthrough.csv`; a.click();
+        URL.revokeObjectURL(url);
+        showToast('CSV downloaded');
+      };
+
+      const clearDone = () => {
+        if (doneCount === 0) return;
+        if (!window.confirm(`Remove ${doneCount} completed item${doneCount === 1 ? '' : 's'}?`)) return;
+        setItems(prev => prev.filter(i => !i.done));
+      };
+
+      if (!loaded) {
+        return <div className="min-h-[60vh] flex items-center justify-center"><div className="spin" style={{ color: accentDark }}><I.Loader size={28} /></div></div>;
+      }
+
+      return (
+        <div className="pb-32">
+          <header className="relative overflow-hidden grain" style={{ background: `linear-gradient(180deg, ${accentDark} 0%, ${accentLight} 100%)`, color: '#F5F0E6' }}>
+            <div className="px-5 pt-6 pb-6 relative">
+              <div className="flex items-baseline gap-3 mb-1">
+                <div className="h-px flex-1" style={{ background: 'rgba(245,240,230,0.3)' }} />
+                <div className="text-[10px] tracking-[0.3em] uppercase opacity-70">Walkthrough</div>
+                <div className="h-px flex-1" style={{ background: 'rgba(245,240,230,0.3)' }} />
+              </div>
+              <h1 className="serif text-4xl font-semibold text-center leading-none" style={{ letterSpacing: '-0.02em' }}>Villa {name}</h1>
+              <p className="text-center text-sm mt-2 opacity-75 italic serif">Site notes &amp; punch list</p>
+              <div className="flex gap-2 mt-5 justify-center text-xs">
+                {[['Open', openCount], ['Done', doneCount], ['Total', items.length]].map(([l, n]) => (
+                  <div key={l} className="px-3 py-1.5 rounded-full" style={{ background: 'rgba(245,240,230,0.1)', border: '1px solid rgba(245,240,230,0.2)' }}>
+                    <span className="opacity-60">{l}</span> <span className="font-semibold">{n}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </header>
+
+          <section className="px-4 -mt-4 relative z-10">
+            <div className="rounded-2xl p-4 shadow-lg" style={{ background: '#FFFCF5', border: '1px solid #E5DCC9' }}>
+              <label className="text-[10px] tracking-[0.2em] uppercase opacity-60 font-semibold">New note</label>
+              <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addItem(); }}
+                placeholder="e.g. Check thermostat in master bedroom"
+                className="w-full mt-1 px-0 py-2 text-base bg-transparent border-b" style={{ borderColor: '#D9CEB8' }} />
+              <div className="flex gap-2 mt-3">
+                <select value={category} onChange={e => setCategory(e.target.value)} className="flex-1 px-3 py-2.5 text-sm rounded-lg" style={{ background: '#F5F0E6', border: '1px solid #E5DCC9' }}>
+                  {WALK_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <select value={type} onChange={e => setType(e.target.value)} className="px-3 py-2.5 text-sm rounded-lg font-medium"
+                  style={{ background: TYPES.find(t => t.id === type)?.bg, color: TYPES.find(t => t.id === type)?.color, border: `1px solid ${TYPES.find(t => t.id === type)?.color}33` }}>
+                  {TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </select>
+              </div>
+              <button onClick={addItem} disabled={!text.trim()}
+                className="chip w-full mt-3 py-3 rounded-lg font-semibold text-sm tracking-wide flex items-center justify-center gap-2 disabled:opacity-40"
+                style={{ background: accentDark, color: '#F5F0E6' }}>
+                <I.Plus size={16} /> Add to list
+              </button>
+            </div>
+          </section>
+
+          <div className="px-4 mt-5 flex gap-1.5">
+            {[
+              { id: 'open',  label: `Open · ${openCount}` },
+              { id: 'done',  label: `Done · ${doneCount}` },
+              { id: 'all',   label: `All · ${items.length}` },
+            ].map(f => (
+              <button key={f.id} onClick={() => setFilter(f.id)} className="chip flex-1 py-2 text-xs font-medium rounded-full"
+                style={{ background: filter === f.id ? accentDark : 'transparent', color: filter === f.id ? '#F5F0E6' : '#2B2420', border: `1px solid ${filter === f.id ? accentDark : '#D9CEB8'}` }}>
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <main className="px-4 mt-5 space-y-5">
+            {Object.keys(grouped).length === 0 && (
+              <div className="text-center py-12 opacity-60">
+                <div className="serif text-lg italic">Nothing here.</div>
+                <div className="text-xs mt-1">{filter === 'open' ? 'All clear — nice work.' : filter === 'done' ? 'No completed items yet.' : 'Add your first note above.'}</div>
+              </div>
+            )}
+            {WALK_CATEGORIES.map(cat => {
+              const list = grouped[cat]; if (!list) return null;
+              const isCollapsed = collapsed[cat];
+              return (
+                <section key={cat}>
+                  <button onClick={() => toggleSect(cat)} className="w-full flex items-center gap-2 mb-2 text-left">
+                    <div style={{ transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0)', transition: 'transform 0.15s', opacity: 0.5 }}><I.Chevron size={14} /></div>
+                    <h2 className="serif text-xl font-semibold" style={{ letterSpacing: '-0.01em' }}>{cat}</h2>
+                    <div className="flex-1 h-px" style={{ background: '#D9CEB8' }} />
+                    <span className="text-xs opacity-50 font-medium">{list.length}</span>
+                  </button>
+                  {!isCollapsed && (
+                    <ul className="space-y-2">
+                      {list.map(item => {
+                        const td = TYPES.find(t => t.id === item.type);
+                        const isEditing = editingId === item.id;
+                        return (
+                          <li key={item.id} className="rounded-xl p-3"
+                            style={{ background: item.done ? '#EFE8D8' : '#FFFCF5', border: '1px solid #E5DCC9', opacity: item.done ? 0.7 : 1 }}>
+                            <div className="flex items-start gap-3">
+                              <button onClick={() => toggleDone(item.id)} className="chip mt-0.5 flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center"
+                                style={{ background: item.done ? '#5F6E35' : 'transparent', border: `1.5px solid ${item.done ? '#5F6E35' : '#A89A80'}` }}>
+                                {item.done && <div style={{ color: '#F5F0E6' }}><I.Check size={14} /></div>}
+                              </button>
+                              <div className="flex-1 min-w-0">
+                                {isEditing ? (
+                                  <div>
+                                    <textarea value={editText} onChange={e => setEditText(e.target.value)} rows={2}
+                                      className="w-full px-2 py-1.5 text-sm rounded-md"
+                                      style={{ background: '#F5F0E6', border: '1px solid #D9CEB8', resize: 'vertical' }} autoFocus />
+                                    <div className="flex gap-2 mt-2">
+                                      <button onClick={saveEdit} className="chip px-3 py-1 text-xs font-semibold rounded-md" style={{ background: accentDark, color: '#F5F0E6' }}>Save</button>
+                                      <button onClick={() => { setEditingId(null); setEditText(''); }} className="chip px-3 py-1 text-xs rounded-md" style={{ border: '1px solid #D9CEB8' }}>Cancel</button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div onClick={() => startEdit(item)} className="text-sm leading-snug cursor-text" style={{ textDecoration: item.done ? 'line-through' : 'none' }}>{item.text}</div>
+                                )}
+                                {!isEditing && (
+                                  <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                                    <select value={item.type} onChange={e => changeType(item.id, e.target.value)}
+                                      className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full cursor-pointer"
+                                      style={{ background: td?.bg, color: td?.color, border: 'none', appearance: 'none', WebkitAppearance: 'none' }}>
+                                      {TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+                                    </select>
+                                    <select value={item.category} onChange={e => changeCat(item.id, e.target.value)}
+                                      className="text-[10px] px-2 py-0.5 rounded-full cursor-pointer opacity-60"
+                                      style={{ background: 'transparent', border: '1px solid #D9CEB8', appearance: 'none', WebkitAppearance: 'none' }}>
+                                      {WALK_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                  </div>
+                                )}
+                              </div>
+                              {!isEditing && (
+                                <div className="flex flex-col gap-1 flex-shrink-0">
+                                  <button onClick={() => startEdit(item)} className="chip p-1.5 rounded-md opacity-50 hover:opacity-100"><I.Edit size={14} /></button>
+                                  <button onClick={() => deleteItem(item.id)} className="chip p-1.5 rounded-md opacity-50 hover:opacity-100" style={{ color: '#8B3A2F' }}><I.Trash size={14} /></button>
+                                </div>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
+          </main>
+
+          {items.length > 0 && (
+            <div className="fixed bottom-12 left-0 right-0 px-4 py-3 z-20" style={{ background: 'linear-gradient(180deg, rgba(245,240,230,0) 0%, #F5F0E6 40%)' }}>
+              <div className="flex gap-2 max-w-lg mx-auto">
+                <button onClick={copyAsText} className="chip flex-1 py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5"
+                  style={{ background: '#FFFCF5', border: '1px solid #D9CEB8', color: '#2B2420' }}><I.Copy size={13} /> Copy</button>
+                <button onClick={downloadCSV} className="chip flex-1 py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5"
+                  style={{ background: '#FFFCF5', border: '1px solid #D9CEB8', color: '#2B2420' }}><I.Download size={13} /> CSV</button>
+                {doneCount > 0 && (
+                  <button onClick={clearDone} className="chip py-2.5 px-3 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5"
+                    style={{ background: '#FFFCF5', border: '1px solid #E5BDB4', color: '#8B3A2F' }}><I.X size={13} /> Clear done</button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {toast && (
+            <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full text-xs font-medium shadow-lg z-30" style={{ background: accentDark, color: '#F5F0E6' }}>{toast}</div>
+          )}
+        </div>
+      );
+    };
+
+    /* ============================================================
+       MAINTENANCE SCHEDULE
+    ============================================================ */
+    const CADENCES = [
+      { id: 'monthly',   label: 'Monthly',   days: 30,  order: 1 },
+      { id: 'quarterly', label: 'Quarterly', days: 90,  order: 2 },
+      { id: 'biannual',  label: 'Biannual',  days: 180, order: 3 },
+      { id: 'annual',    label: 'Annual',    days: 365, order: 4 },
+    ];
+    const PROPERTIES = [
+      { id: 'pietro', label: 'Pietro', color: '#8B3A2F' },
+      { id: 'luisa',  label: 'Luisa',  color: '#1F3A3D' },
+      { id: 'both',   label: 'Both',   color: '#6B5A7A' },
+    ];
+    const MAINT_CATS = [
+      'Pool & Spa','Landscaping','HVAC & Air','Appliances','Plumbing','Electrical',
+      'Paint & Surfaces','Pest Control','Safety & Security','Deep Cleaning',
+      'Furniture & Fixtures','UTV / Vehicles','Other',
+    ];
+    const computeStatus = (lastDone, cadenceId) => {
+      const cad = CADENCES.find(c => c.id === cadenceId);
+      if (!lastDone || !cad) return { key: 'unscheduled', label: 'Not scheduled', days: null };
+      const nextDue = new Date(lastDone); nextDue.setDate(nextDue.getDate() + cad.days);
+      const days = daysBetween(todayISO(), nextDue.toISOString().slice(0, 10));
+      if (days < 0) return { key: 'overdue', label: `Overdue ${Math.abs(days)}d`, days };
+      if (days <= 7) return { key: 'due', label: `Due in ${days}d`, days };
+      return { key: 'ok', label: `Due in ${days}d`, days };
+    };
+    const STATUS_COLORS = {
+      overdue:     { color: '#8B3A2F', bg: '#F3E3DE', icon: 'Alert' },
+      due:         { color: '#A87327', bg: '#F2E6CE', icon: 'Clock' },
+      ok:          { color: '#5F6E35', bg: '#E8EAD8', icon: 'CheckCircle' },
+      unscheduled: { color: '#6B635A', bg: '#EDE6D6', icon: 'Calendar' },
+    };
+
+    const MaintenanceSchedule = () => {
+      const [items, setItems] = useState([]);
+      const [loaded, setLoaded] = useState(false);
+      const [task, setTask] = useState('');
+      const [cadence, setCadence] = useState('quarterly');
+      const [property, setProperty] = useState('pietro');
+      const [category, setCategory] = useState('Pool & Spa');
+      const [notes, setNotes] = useState('');
+      const [propertyFilter, setPropertyFilter] = useState('all');
+      const [statusFilter, setStatusFilter] = useState('all');
+      const [categoryFilter, setCategoryFilter] = useState('all');
+      const [showFilters, setShowFilters] = useState(false);
+      const [editingId, setEditingId] = useState(null);
+      const [editDraft, setEditDraft] = useState(null);
+      const [collapsed, setCollapsed] = useState({});
+      const [toast, showToast] = useToast();
+      const saveTimer = useRef(null);
+
+      useEffect(() => {
+        (async () => {
+          try {
+            const res = await storage.get('villa-maintenance-items');
+            if (res && res.value) { try { setItems(JSON.parse(res.value)); } catch { setItems([]); } }
+          } finally { setLoaded(true); }
+        })();
+      }, []);
+
+      useEffect(() => {
+        if (!loaded) return;
+        clearTimeout(saveTimer.current);
+        saveTimer.current = setTimeout(() => storage.set('villa-maintenance-items', JSON.stringify(items)), 200);
+      }, [items, loaded]);
+
+      const addItem = () => {
+        const t = task.trim(); if (!t) return;
+        setItems(prev => [...prev, { id: uid(), task: t, cadence, property, category, notes: notes.trim(), lastDone: null }]);
+        setTask(''); setNotes('');
+      };
+      const deleteItem = (id) => { if (!window.confirm('Delete this task?')) return; setItems(prev => prev.filter(i => i.id !== id)); };
+      const markDone = (id) => setItems(prev => prev.map(i => i.id === id ? { ...i, lastDone: todayISO() } : i));
+      const updateLast = (id, d) => setItems(prev => prev.map(i => i.id === id ? { ...i, lastDone: d || null } : i));
+      const startEdit = (item) => { setEditingId(item.id); setEditDraft({ ...item }); };
+      const saveEdit = () => { if (!editDraft || !editDraft.task.trim()) return; setItems(prev => prev.map(i => i.id === editingId ? { ...editDraft, task: editDraft.task.trim(), notes: (editDraft.notes || '').trim() } : i)); setEditingId(null); setEditDraft(null); };
+      const cancelEdit = () => { setEditingId(null); setEditDraft(null); };
+      const toggleSect = (k) => setCollapsed(prev => ({ ...prev, [k]: !prev[k] }));
+
+      const filtered = items.filter(i => {
+        if (propertyFilter !== 'all' && i.property !== propertyFilter) return false;
+        if (categoryFilter !== 'all' && i.category !== categoryFilter) return false;
+        if (statusFilter !== 'all') {
+          const s = computeStatus(i.lastDone, i.cadence).key;
+          if (s !== statusFilter) return false;
+        }
+        return true;
+      });
+
+      const grouped = CADENCES.reduce((acc, c) => {
+        const list = filtered.filter(i => i.cadence === c.id);
+        list.sort((a, b) => {
+          const order = { overdue: 0, due: 1, ok: 2, unscheduled: 3 };
+          return order[computeStatus(a.lastDone, a.cadence).key] - order[computeStatus(b.lastDone, b.cadence).key];
+        });
+        if (list.length) acc[c.id] = list;
+        return acc;
+      }, {});
+
+      const allStatuses = items.map(i => computeStatus(i.lastDone, i.cadence).key);
+      const overdueCount = allStatuses.filter(s => s === 'overdue').length;
+      const dueCount = allStatuses.filter(s => s === 'due').length;
+      const unscheduledCount = allStatuses.filter(s => s === 'unscheduled').length;
+
+      const downloadCSV = () => {
+        const esc = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+        const rows = [['Property', 'Cadence', 'Category', 'Task', 'Last Done', 'Next Due', 'Status', 'Notes']];
+        items.forEach(i => {
+          const cad = CADENCES.find(c => c.id === i.cadence);
+          const st = computeStatus(i.lastDone, i.cadence);
+          let nextDue = '';
+          if (i.lastDone && cad) { const d = new Date(i.lastDone); d.setDate(d.getDate() + cad.days); nextDue = d.toISOString().slice(0, 10); }
+          rows.push([
+            PROPERTIES.find(p => p.id === i.property)?.label || i.property,
+            cad?.label || i.cadence, i.category, i.task,
+            i.lastDone || '', nextDue, st.label, i.notes || '',
+          ]);
+        });
+        const csv = rows.map(r => r.map(esc).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'villa-maintenance-schedule.csv'; a.click();
+        URL.revokeObjectURL(url); showToast('CSV downloaded');
+      };
+
+      const copyAsText = async () => {
+        const lines = ['VILLAS — MAINTENANCE SCHEDULE', ''];
+        CADENCES.forEach(c => {
+          const list = items.filter(i => i.cadence === c.id);
+          if (!list.length) return;
+          lines.push(c.label.toUpperCase());
+          list.forEach(i => {
+            const prop = PROPERTIES.find(p => p.id === i.property)?.label || i.property;
+            const st = computeStatus(i.lastDone, i.cadence);
+            lines.push(`  · [${prop}] ${i.task} — ${i.category} · ${st.label}`);
+            if (i.notes) lines.push(`      ${i.notes}`);
+          });
+          lines.push('');
+        });
+        try { await navigator.clipboard.writeText(lines.join('\n')); showToast('Copied'); } catch { showToast('Copy failed'); }
+      };
+
+      if (!loaded) return <div className="min-h-[60vh] flex items-center justify-center"><div className="spin" style={{ color: '#2D2A25' }}><I.Loader size={28} /></div></div>;
+
+      return (
+        <div className="pb-32">
+          <header className="relative overflow-hidden grain" style={{ background: 'linear-gradient(180deg, #2D2A25 0%, #3D392F 100%)', color: '#F5F0E6' }}>
+            <div className="px-5 pt-6 pb-6 relative">
+              <div className="flex items-baseline gap-3 mb-1">
+                <div className="h-px flex-1" style={{ background: 'rgba(245,240,230,0.3)' }} />
+                <div className="text-[10px] tracking-[0.3em] uppercase opacity-70">Ops · Both villas</div>
+                <div className="h-px flex-1" style={{ background: 'rgba(245,240,230,0.3)' }} />
+              </div>
+              <h1 className="serif text-3xl font-semibold text-center leading-none" style={{ letterSpacing: '-0.02em' }}>Maintenance Schedule</h1>
+              <p className="text-center text-sm mt-2 opacity-75 italic serif">Recurring tasks · Pietro &amp; Luisa</p>
+              <div className="flex gap-2 mt-5 justify-center text-xs flex-wrap">
+                {overdueCount > 0 && <div className="px-3 py-1.5 rounded-full flex items-center gap-1.5" style={{ background: '#8B3A2F', color: '#FFFCF5' }}><I.Alert size={12} /><span className="font-semibold">{overdueCount}</span><span className="opacity-80">overdue</span></div>}
+                {dueCount > 0 && <div className="px-3 py-1.5 rounded-full flex items-center gap-1.5" style={{ background: '#A87327', color: '#FFFCF5' }}><I.Clock size={12} /><span className="font-semibold">{dueCount}</span><span className="opacity-80">due soon</span></div>}
+                <div className="px-3 py-1.5 rounded-full" style={{ background: 'rgba(245,240,230,0.1)', border: '1px solid rgba(245,240,230,0.2)' }}><span className="opacity-60">Unscheduled</span> <span className="font-semibold">{unscheduledCount}</span></div>
+                <div className="px-3 py-1.5 rounded-full" style={{ background: 'rgba(245,240,230,0.1)', border: '1px solid rgba(245,240,230,0.2)' }}><span className="opacity-60">Total</span> <span className="font-semibold">{items.length}</span></div>
+              </div>
+            </div>
+          </header>
+
+          <section className="px-4 -mt-4 relative z-10">
+            <div className="rounded-2xl p-4 shadow-lg" style={{ background: '#FFFCF5', border: '1px solid #E5DCC9' }}>
+              <label className="text-[10px] tracking-[0.2em] uppercase opacity-60 font-semibold">New task</label>
+              <input value={task} onChange={e => setTask(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) addItem(); }}
+                placeholder="e.g. Service pool pump"
+                className="w-full mt-1 px-0 py-2 text-base bg-transparent border-b" style={{ borderColor: '#D9CEB8' }} />
+              <div className="grid grid-cols-2 gap-2 mt-3">
+                <select value={cadence} onChange={e => setCadence(e.target.value)} className="px-3 py-2.5 text-sm rounded-lg" style={{ background: '#F5F0E6', border: '1px solid #E5DCC9' }}>
+                  {CADENCES.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
+                <select value={property} onChange={e => setProperty(e.target.value)} className="px-3 py-2.5 text-sm rounded-lg font-medium"
+                  style={{ background: PROPERTIES.find(p => p.id === property)?.color + '22', color: PROPERTIES.find(p => p.id === property)?.color, border: `1px solid ${PROPERTIES.find(p => p.id === property)?.color}44` }}>
+                  {PROPERTIES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                </select>
+              </div>
+              <select value={category} onChange={e => setCategory(e.target.value)} className="w-full mt-2 px-3 py-2.5 text-sm rounded-lg" style={{ background: '#F5F0E6', border: '1px solid #E5DCC9' }}>
+                {MAINT_CATS.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional notes (vendor, part #, location...)" rows={2}
+                className="w-full mt-2 px-3 py-2 text-sm rounded-lg resize-y" style={{ background: '#F5F0E6', border: '1px solid #E5DCC9' }} />
+              <button onClick={addItem} disabled={!task.trim()}
+                className="chip w-full mt-3 py-3 rounded-lg font-semibold text-sm tracking-wide flex items-center justify-center gap-2 disabled:opacity-40"
+                style={{ background: '#2D2A25', color: '#F5F0E6' }}>
+                <I.Plus size={16} /> Add task
+              </button>
+            </div>
+          </section>
+
+          <div className="px-4 mt-5">
+            <button onClick={() => setShowFilters(!showFilters)}
+              className="chip w-full py-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5"
+              style={{ background: showFilters ? '#2D2A25' : 'transparent', color: showFilters ? '#F5F0E6' : '#2B2420', border: `1px solid ${showFilters ? '#2D2A25' : '#D9CEB8'}` }}>
+              <I.Filter size={12} /> Filters
+              {(propertyFilter !== 'all' || statusFilter !== 'all' || categoryFilter !== 'all') && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold" style={{ background: showFilters ? '#F5F0E6' : '#2D2A25', color: showFilters ? '#2D2A25' : '#F5F0E6' }}>ON</span>
+              )}
+            </button>
+            {showFilters && (
+              <div className="mt-2 p-3 rounded-lg space-y-3" style={{ background: '#FFFCF5', border: '1px solid #E5DCC9' }}>
+                <div>
+                  <div className="text-[10px] tracking-[0.2em] uppercase opacity-60 font-semibold mb-1.5">Property</div>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {[{ id: 'all', label: 'All' }, ...PROPERTIES].map(p => (
+                      <button key={p.id} onClick={() => setPropertyFilter(p.id)} className="chip px-3 py-1 text-xs font-medium rounded-full"
+                        style={{ background: propertyFilter === p.id ? '#2D2A25' : 'transparent', color: propertyFilter === p.id ? '#F5F0E6' : '#2B2420', border: `1px solid ${propertyFilter === p.id ? '#2D2A25' : '#D9CEB8'}` }}>{p.label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] tracking-[0.2em] uppercase opacity-60 font-semibold mb-1.5">Status</div>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {[
+                      { id: 'all', label: 'All' }, { id: 'overdue', label: 'Overdue' },
+                      { id: 'due', label: 'Due soon' }, { id: 'ok', label: 'On schedule' },
+                      { id: 'unscheduled', label: 'Unscheduled' },
+                    ].map(s => (
+                      <button key={s.id} onClick={() => setStatusFilter(s.id)} className="chip px-3 py-1 text-xs font-medium rounded-full"
+                        style={{ background: statusFilter === s.id ? '#2D2A25' : 'transparent', color: statusFilter === s.id ? '#F5F0E6' : '#2B2420', border: `1px solid ${statusFilter === s.id ? '#2D2A25' : '#D9CEB8'}` }}>{s.label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] tracking-[0.2em] uppercase opacity-60 font-semibold mb-1.5">Category</div>
+                  <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg" style={{ background: '#F5F0E6', border: '1px solid #E5DCC9' }}>
+                    <option value="all">All categories</option>
+                    {MAINT_CATS.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <main className="px-4 mt-5 space-y-6">
+            {items.length === 0 && (
+              <div className="text-center py-16 opacity-60">
+                <div className="serif text-lg italic mb-1">Empty schedule.</div>
+                <div className="text-xs">Add tasks above as you work through your maintenance docs.</div>
+              </div>
+            )}
+            {items.length > 0 && Object.keys(grouped).length === 0 && (
+              <div className="text-center py-12 opacity-60">
+                <div className="serif text-lg italic">No matches.</div>
+                <div className="text-xs">Try clearing filters.</div>
+              </div>
+            )}
+            {CADENCES.map(cad => {
+              const list = grouped[cad.id]; if (!list) return null;
+              const isCollapsed = collapsed[cad.id];
+              return (
+                <section key={cad.id}>
+                  <button onClick={() => toggleSect(cad.id)} className="w-full flex items-center gap-2 mb-3 text-left">
+                    <div style={{ transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0)', transition: 'transform 0.15s', opacity: 0.5 }}><I.Chevron size={14} /></div>
+                    <h2 className="serif text-2xl font-semibold" style={{ letterSpacing: '-0.01em' }}>{cad.label}</h2>
+                    <div className="flex-1 h-px" style={{ background: '#D9CEB8' }} />
+                    <span className="text-xs opacity-50 font-medium">{list.length}</span>
+                  </button>
+                  {!isCollapsed && (
+                    <ul className="space-y-2">
+                      {list.map(item => {
+                        const propDef = PROPERTIES.find(p => p.id === item.property);
+                        const status = computeStatus(item.lastDone, item.cadence);
+                        const sd = STATUS_COLORS[status.key];
+                        const StatusIcon = I[sd.icon];
+                        const isEditing = editingId === item.id;
+                        if (isEditing && editDraft) {
+                          return (
+                            <li key={item.id} className="rounded-xl p-3" style={{ background: '#FFFCF5', border: '1px solid #D9CEB8' }}>
+                              <input value={editDraft.task} onChange={e => setEditDraft({ ...editDraft, task: e.target.value })} className="w-full px-2 py-1.5 text-sm rounded-md" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }} autoFocus />
+                              <div className="grid grid-cols-2 gap-2 mt-2">
+                                <select value={editDraft.cadence} onChange={e => setEditDraft({ ...editDraft, cadence: e.target.value })} className="px-2 py-1.5 text-xs rounded-md" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }}>
+                                  {CADENCES.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+                                </select>
+                                <select value={editDraft.property} onChange={e => setEditDraft({ ...editDraft, property: e.target.value })} className="px-2 py-1.5 text-xs rounded-md" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }}>
+                                  {PROPERTIES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                </select>
+                              </div>
+                              <select value={editDraft.category} onChange={e => setEditDraft({ ...editDraft, category: e.target.value })} className="w-full mt-2 px-2 py-1.5 text-xs rounded-md" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }}>
+                                {MAINT_CATS.map(c => <option key={c} value={c}>{c}</option>)}
+                              </select>
+                              <textarea value={editDraft.notes || ''} onChange={e => setEditDraft({ ...editDraft, notes: e.target.value })} placeholder="Notes" rows={2}
+                                className="w-full mt-2 px-2 py-1.5 text-xs rounded-md resize-y" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }} />
+                              <div className="flex gap-2 mt-2">
+                                <button onClick={saveEdit} className="chip px-3 py-1.5 text-xs font-semibold rounded-md" style={{ background: '#2D2A25', color: '#F5F0E6' }}>Save</button>
+                                <button onClick={cancelEdit} className="chip px-3 py-1.5 text-xs rounded-md" style={{ border: '1px solid #D9CEB8' }}>Cancel</button>
+                              </div>
+                            </li>
+                          );
+                        }
+                        return (
+                          <li key={item.id} className="rounded-xl p-3" style={{ background: '#FFFCF5', border: `1px solid ${status.key === 'overdue' ? '#E5BDB4' : '#E5DCC9'}`, borderLeftWidth: '4px', borderLeftColor: sd.color }}>
+                            <div className="flex items-start gap-2">
+                              <div className="flex-1 min-w-0">
+                                <div className="text-sm leading-snug font-medium">{item.task}</div>
+                                <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full" style={{ background: propDef?.color + '22', color: propDef?.color }}>{propDef?.label}</span>
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full opacity-70" style={{ border: '1px solid #D9CEB8' }}>{item.category}</span>
+                                  <span className="text-[10px] font-medium px-2 py-0.5 rounded-full flex items-center gap-1" style={{ background: sd.bg, color: sd.color }}>
+                                    <StatusIcon size={10} /> {status.label}
+                                  </span>
+                                </div>
+                                {item.notes && <div className="text-xs mt-2 opacity-70 italic serif" style={{ lineHeight: 1.4 }}>{item.notes}</div>}
+                                <div className="flex items-center gap-2 mt-2.5 text-[11px]">
+                                  <label className="opacity-60">Last done:</label>
+                                  <input type="date" value={item.lastDone || ''} onChange={e => updateLast(item.id, e.target.value)}
+                                    className="mono px-2 py-0.5 rounded-md text-[11px]" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }} />
+                                  <button onClick={() => markDone(item.id)} className="chip ml-auto px-2 py-0.5 text-[10px] font-semibold rounded-full flex items-center gap-1" style={{ background: '#5F6E35', color: '#F5F0E6' }}>
+                                    <I.CheckCircle size={10} /> Done today
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex flex-col gap-1 flex-shrink-0">
+                                <button onClick={() => startEdit(item)} className="chip p-1.5 rounded-md opacity-50 hover:opacity-100"><I.Edit size={14} /></button>
+                                <button onClick={() => deleteItem(item.id)} className="chip p-1.5 rounded-md opacity-50 hover:opacity-100" style={{ color: '#8B3A2F' }}><I.Trash size={14} /></button>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
+          </main>
+
+          {items.length > 0 && (
+            <div className="fixed bottom-12 left-0 right-0 px-4 py-3 z-20" style={{ background: 'linear-gradient(180deg, rgba(245,240,230,0) 0%, #F5F0E6 40%)' }}>
+              <div className="flex gap-2 max-w-lg mx-auto">
+                <button onClick={copyAsText} className="chip flex-1 py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5" style={{ background: '#FFFCF5', border: '1px solid #D9CEB8', color: '#2B2420' }}><I.Copy size={13} /> Copy</button>
+                <button onClick={downloadCSV} className="chip flex-1 py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5" style={{ background: '#FFFCF5', border: '1px solid #D9CEB8', color: '#2B2420' }}><I.Download size={13} /> CSV</button>
+              </div>
+            </div>
+          )}
+
+          {toast && <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full text-xs font-medium shadow-lg z-30" style={{ background: '#2D2A25', color: '#F5F0E6' }}>{toast}</div>}
+        </div>
+      );
+    };
+
+    /* ============================================================
+       PRE-CHECK-IN
+    ============================================================ */
+    const ROLES = [
+      'Housekeeping','Grounds & Pool','UTV & Maintenance',
+      'Kitchen Prep','Welcome / Hospitality','Concierge','Other',
+    ];
+    const formatTimestamp = (iso) => {
+      if (!iso) return null;
+      const d = new Date(iso); const now = new Date();
+      const diffH = Math.floor((now - d) / 3600000);
+      if (diffH < 1) return 'just now';
+      if (diffH < 24) return `${diffH}h ago`;
+      const diffD = Math.floor(diffH / 24);
+      if (diffD < 7) return `${diffD}d ago`;
+      return d.toLocaleDateString();
+    };
+
+    const PreCheckin = () => {
+      const [items, setItems] = useState([]);
+      const [loaded, setLoaded] = useState(false);
+      const [lastReset, setLastReset] = useState(null);
+      const [task, setTask] = useState('');
+      const [role, setRole] = useState('Housekeeping');
+      const [property, setProperty] = useState('both');
+      const [notes, setNotes] = useState('');
+      const [propertyFilter, setPropertyFilter] = useState('all');
+      const [editingId, setEditingId] = useState(null);
+      const [editDraft, setEditDraft] = useState(null);
+      const [collapsed, setCollapsed] = useState({});
+      const [toast, showToast] = useToast();
+      const saveTimer = useRef(null);
+
+      useEffect(() => {
+        (async () => {
+          try {
+            let current = [];
+            const res = await storage.get('villa-precheckin-items');
+            if (res && res.value) { try { current = JSON.parse(res.value); } catch {} }
+
+            let storedVersion = 0;
+            const vRes = await storage.get('villa-precheckin-seed-version');
+            if (vRes && vRes.value) storedVersion = parseInt(vRes.value, 10) || 0;
+
+            const rRes = await storage.get('villa-precheckin-last-reset');
+            if (rRes && rRes.value) setLastReset(rRes.value);
+
+            if (current.length > 0 && storedVersion === 0) storedVersion = 1;
+            if (storedVersion < 1) {
+              const existing = new Set(current.map(i => `${i.role}|${i.property}|${i.task}`));
+              (PRECHECKIN_SEEDS[1] || []).forEach(s => {
+                const k = `${s.role}|${s.property}|${s.task}`;
+                if (!existing.has(k)) { current.push({ id: uid(), done: false, ...s }); existing.add(k); }
+              });
+              await storage.set('villa-precheckin-items', JSON.stringify(current));
+              await storage.set('villa-precheckin-seed-version', '1');
+            }
+            setItems(current);
+          } catch {
+            setItems(PRECHECKIN_SEEDS[1].map(s => ({ id: uid(), done: false, ...s })));
+          } finally { setLoaded(true); }
+        })();
+      }, []);
+
+      useEffect(() => {
+        if (!loaded) return;
+        clearTimeout(saveTimer.current);
+        saveTimer.current = setTimeout(() => storage.set('villa-precheckin-items', JSON.stringify(items)), 200);
+      }, [items, loaded]);
+
+      const addItem = () => {
+        const t = task.trim(); if (!t) return;
+        setItems(prev => [...prev, { id: uid(), task: t, role, property, notes: notes.trim(), done: false }]);
+        setTask(''); setNotes('');
+      };
+      const toggleDone = (id) => setItems(prev => prev.map(i => i.id === id ? { ...i, done: !i.done } : i));
+      const deleteItem = (id) => { if (!window.confirm('Delete this task?')) return; setItems(prev => prev.filter(i => i.id !== id)); };
+      const startEdit = (item) => { setEditingId(item.id); setEditDraft({ ...item }); };
+      const saveEdit = () => { if (!editDraft || !editDraft.task.trim()) return; setItems(prev => prev.map(i => i.id === editingId ? { ...editDraft, task: editDraft.task.trim(), notes: (editDraft.notes || '').trim() } : i)); setEditingId(null); setEditDraft(null); };
+      const cancelEdit = () => { setEditingId(null); setEditDraft(null); };
+      const toggleSect = (k) => setCollapsed(prev => ({ ...prev, [k]: !prev[k] }));
+
+      const filtered = items.filter(i => propertyFilter === 'all' ? true : i.property === propertyFilter || i.property === 'both');
+      const grouped = ROLES.reduce((acc, r) => {
+        const list = filtered.filter(i => i.role === r);
+        if (list.length) acc[r] = list;
+        return acc;
+      }, {});
+
+      const totalCount = filtered.length;
+      const doneCount = filtered.filter(i => i.done).length;
+      const progress = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+      const resetAll = async () => {
+        const visibleDone = filtered.filter(i => i.done).length;
+        const scope = propertyFilter === 'all' ? 'all properties' : PROPERTIES.find(p => p.id === propertyFilter)?.label;
+        if (!window.confirm(`Reset checklist for ${scope}? This unchecks ${visibleDone} task${visibleDone === 1 ? '' : 's'} for the next turnover.`)) return;
+        setItems(prev => prev.map(i => {
+          if (propertyFilter !== 'all' && i.property !== propertyFilter && i.property !== 'both') return i;
+          return { ...i, done: false };
+        }));
+        const ts = new Date().toISOString();
+        setLastReset(ts);
+        await storage.set('villa-precheckin-last-reset', ts);
+        showToast(`Reset · ${scope}`);
+      };
+
+      const copyAsText = async () => {
+        const lines = ['VILLAS — PRE-CHECK-IN CHECKLIST', ''];
+        ROLES.forEach(r => {
+          const list = items.filter(i => i.role === r);
+          if (!list.length) return;
+          lines.push(r.toUpperCase());
+          list.forEach(i => {
+            const prop = PROPERTIES.find(p => p.id === i.property)?.label || i.property;
+            const m = i.done ? '[x]' : '[ ]';
+            lines.push(`  ${m} [${prop}] ${i.task}`);
+            if (i.notes) lines.push(`      ${i.notes}`);
+          });
+          lines.push('');
+        });
+        try { await navigator.clipboard.writeText(lines.join('\n')); showToast('Copied'); } catch { showToast('Copy failed'); }
+      };
+
+      const downloadCSV = () => {
+        const esc = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+        const rows = [['Role', 'Property', 'Task', 'Notes', 'Status']];
+        items.forEach(i => rows.push([
+          i.role, PROPERTIES.find(p => p.id === i.property)?.label || i.property,
+          i.task, i.notes || '', i.done ? 'Done' : 'Pending',
+        ]));
+        const csv = rows.map(r => r.map(esc).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'villa-precheckin.csv'; a.click();
+        URL.revokeObjectURL(url); showToast('CSV downloaded');
+      };
+
+      if (!loaded) return <div className="min-h-[60vh] flex items-center justify-center"><div className="spin" style={{ color: '#6B3520' }}><I.Loader size={28} /></div></div>;
+
+      return (
+        <div className="pb-32">
+          <header className="relative overflow-hidden grain" style={{ background: 'linear-gradient(180deg, #6B3520 0%, #7E4028 100%)', color: '#F5F0E6' }}>
+            <div className="px-5 pt-6 pb-6 relative">
+              <div className="flex items-baseline gap-3 mb-1">
+                <div className="h-px flex-1" style={{ background: 'rgba(245,240,230,0.3)' }} />
+                <div className="text-[10px] tracking-[0.3em] uppercase opacity-70">Turnover · Both villas</div>
+                <div className="h-px flex-1" style={{ background: 'rgba(245,240,230,0.3)' }} />
+              </div>
+              <h1 className="serif text-3xl font-semibold text-center leading-none" style={{ letterSpacing: '-0.02em' }}>Pre-Check-In</h1>
+              <p className="text-center text-sm mt-2 opacity-75 italic serif">Before every guest arrival</p>
+              {totalCount > 0 && (
+                <div className="mt-4 px-2">
+                  <div className="flex items-baseline justify-between text-[11px] mb-1.5">
+                    <span className="opacity-70">{doneCount} of {totalCount} ready</span>
+                    <span className="font-semibold">{progress}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'rgba(245,240,230,0.2)' }}>
+                    <div className="h-full transition-all duration-300" style={{ width: `${progress}%`, background: '#F5F0E6' }} />
+                  </div>
+                </div>
+              )}
+              {lastReset && <div className="text-center text-[10px] mt-3 opacity-60">Cycle started {formatTimestamp(lastReset)}</div>}
+            </div>
+          </header>
+
+          <div className="px-4 mt-5 space-y-3">
+            <div>
+              <div className="text-[10px] tracking-[0.2em] uppercase opacity-60 font-semibold mb-1.5">Show tasks for</div>
+              <div className="flex gap-1.5">
+                {[{ id: 'all', label: 'All' }, ...PROPERTIES.filter(p => p.id !== 'both')].map(p => (
+                  <button key={p.id} onClick={() => setPropertyFilter(p.id)} className="chip flex-1 py-2 text-xs font-medium rounded-full"
+                    style={{ background: propertyFilter === p.id ? '#6B3520' : 'transparent', color: propertyFilter === p.id ? '#F5F0E6' : '#2B2420', border: `1px solid ${propertyFilter === p.id ? '#6B3520' : '#D9CEB8'}` }}>{p.label}</button>
+                ))}
+              </div>
+            </div>
+            {doneCount > 0 && (
+              <button onClick={resetAll} className="chip w-full py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-2" style={{ background: '#FFFCF5', border: '1px solid #6B3520', color: '#6B3520' }}>
+                <I.Rotate size={13} /> Reset for new turnover
+                {propertyFilter !== 'all' && <span className="opacity-60 font-normal">· {PROPERTIES.find(p => p.id === propertyFilter)?.label}</span>}
+              </button>
+            )}
+          </div>
+
+          <section className="px-4 mt-4">
+            <details className="rounded-2xl" style={{ background: '#FFFCF5', border: '1px solid #E5DCC9' }}>
+              <summary className="px-4 py-3 text-xs font-semibold cursor-pointer flex items-center gap-2"><I.Plus size={14} /> Add task</summary>
+              <div className="px-4 pb-4">
+                <input value={task} onChange={e => setTask(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) addItem(); }}
+                  placeholder="e.g. Stock fresh flowers in entryway"
+                  className="w-full px-0 py-2 text-base bg-transparent border-b" style={{ borderColor: '#D9CEB8' }} />
+                <div className="grid grid-cols-2 gap-2 mt-3">
+                  <select value={role} onChange={e => setRole(e.target.value)} className="px-3 py-2.5 text-sm rounded-lg" style={{ background: '#F5F0E6', border: '1px solid #E5DCC9' }}>
+                    {ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                  <select value={property} onChange={e => setProperty(e.target.value)} className="px-3 py-2.5 text-sm rounded-lg font-medium"
+                    style={{ background: PROPERTIES.find(p => p.id === property)?.color + '22', color: PROPERTIES.find(p => p.id === property)?.color, border: `1px solid ${PROPERTIES.find(p => p.id === property)?.color}44` }}>
+                    {PROPERTIES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </div>
+                <textarea value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional notes" rows={2}
+                  className="w-full mt-2 px-3 py-2 text-sm rounded-lg resize-y" style={{ background: '#F5F0E6', border: '1px solid #E5DCC9' }} />
+                <button onClick={addItem} disabled={!task.trim()}
+                  className="chip w-full mt-3 py-2.5 rounded-lg font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-40"
+                  style={{ background: '#6B3520', color: '#F5F0E6' }}>
+                  <I.Plus size={14} /> Add to checklist
+                </button>
+              </div>
+            </details>
+          </section>
+
+          <main className="px-4 mt-5 space-y-6">
+            {totalCount === 0 && (
+              <div className="text-center py-16 opacity-60">
+                <div className="serif text-lg italic mb-1">No tasks for this view.</div>
+                <div className="text-xs">Add tasks above, or change the property filter.</div>
+              </div>
+            )}
+            {ROLES.map(r => {
+              const list = grouped[r]; if (!list) return null;
+              const isCollapsed = collapsed[r];
+              const isConcierge = r === 'Concierge';
+              const roleDone = list.filter(i => i.done).length;
+              const allDone = roleDone === list.length;
+              return (
+                <section key={r}>
+                  <button onClick={() => toggleSect(r)} className="w-full flex items-center gap-2 mb-3 text-left">
+                    <div style={{ transform: isCollapsed ? 'rotate(-90deg)' : 'rotate(0)', transition: 'transform 0.15s', opacity: 0.5 }}><I.Chevron size={14} /></div>
+                    {isConcierge && <div style={{ color: '#6B3520' }}><I.Crown size={16} /></div>}
+                    <h2 className="serif text-2xl font-semibold" style={{ letterSpacing: '-0.01em' }}>{r}</h2>
+                    <div className="flex-1 h-px" style={{ background: '#D9CEB8' }} />
+                    <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: allDone ? '#5F6E35' : 'transparent', color: allDone ? '#F5F0E6' : '#2B2420', border: allDone ? 'none' : '1px solid #D9CEB8' }}>{roleDone}/{list.length}</span>
+                  </button>
+                  {isConcierge && !isCollapsed && (
+                    <div className="text-[11px] italic serif opacity-70 mb-2 -mt-1 ml-6">Final supervisor pass after all other roles complete</div>
+                  )}
+                  {!isCollapsed && (
+                    <ul className="space-y-2">
+                      {list.map(item => {
+                        const propDef = PROPERTIES.find(p => p.id === item.property);
+                        const isEditing = editingId === item.id;
+                        if (isEditing && editDraft) {
+                          return (
+                            <li key={item.id} className="rounded-xl p-3" style={{ background: '#FFFCF5', border: '1px solid #D9CEB8' }}>
+                              <input value={editDraft.task} onChange={e => setEditDraft({ ...editDraft, task: e.target.value })} className="w-full px-2 py-1.5 text-sm rounded-md" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }} autoFocus />
+                              <div className="grid grid-cols-2 gap-2 mt-2">
+                                <select value={editDraft.role} onChange={e => setEditDraft({ ...editDraft, role: e.target.value })} className="px-2 py-1.5 text-xs rounded-md" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }}>
+                                  {ROLES.map(rr => <option key={rr} value={rr}>{rr}</option>)}
+                                </select>
+                                <select value={editDraft.property} onChange={e => setEditDraft({ ...editDraft, property: e.target.value })} className="px-2 py-1.5 text-xs rounded-md" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }}>
+                                  {PROPERTIES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                                </select>
+                              </div>
+                              <textarea value={editDraft.notes || ''} onChange={e => setEditDraft({ ...editDraft, notes: e.target.value })} placeholder="Notes" rows={2}
+                                className="w-full mt-2 px-2 py-1.5 text-xs rounded-md resize-y" style={{ background: '#F5F0E6', border: '1px solid #D9CEB8' }} />
+                              <div className="flex gap-2 mt-2">
+                                <button onClick={saveEdit} className="chip px-3 py-1.5 text-xs font-semibold rounded-md" style={{ background: '#6B3520', color: '#F5F0E6' }}>Save</button>
+                                <button onClick={cancelEdit} className="chip px-3 py-1.5 text-xs rounded-md" style={{ border: '1px solid #D9CEB8' }}>Cancel</button>
+                              </div>
+                            </li>
+                          );
+                        }
+                        return (
+                          <li key={item.id} className="rounded-xl p-3" style={{ background: item.done ? '#EFE8D8' : '#FFFCF5', border: '1px solid #E5DCC9', opacity: item.done ? 0.7 : 1 }}>
+                            <div className="flex items-start gap-3">
+                              <button onClick={() => toggleDone(item.id)} className="chip mt-0.5 flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center"
+                                style={{ background: item.done ? '#5F6E35' : 'transparent', border: `1.5px solid ${item.done ? '#5F6E35' : '#A89A80'}` }}>
+                                {item.done && <div style={{ color: '#F5F0E6' }}><I.Check size={14} /></div>}
+                              </button>
+                              <div className="flex-1 min-w-0">
+                                <div className="text-sm leading-snug font-medium" style={{ textDecoration: item.done ? 'line-through' : 'none' }}>{item.task}</div>
+                                <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                                  <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full" style={{ background: propDef?.color + '22', color: propDef?.color }}>{propDef?.label}</span>
+                                </div>
+                                {item.notes && <div className="text-xs mt-2 opacity-70 italic serif" style={{ lineHeight: 1.4 }}>{item.notes}</div>}
+                              </div>
+                              <div className="flex flex-col gap-1 flex-shrink-0">
+                                <button onClick={() => startEdit(item)} className="chip p-1.5 rounded-md opacity-50 hover:opacity-100"><I.Edit size={14} /></button>
+                                <button onClick={() => deleteItem(item.id)} className="chip p-1.5 rounded-md opacity-50 hover:opacity-100" style={{ color: '#8B3A2F' }}><I.Trash size={14} /></button>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              );
+            })}
+          </main>
+
+          {items.length > 0 && (
+            <div className="fixed bottom-12 left-0 right-0 px-4 py-3 z-20" style={{ background: 'linear-gradient(180deg, rgba(245,240,230,0) 0%, #F5F0E6 40%)' }}>
+              <div className="flex gap-2 max-w-lg mx-auto">
+                <button onClick={copyAsText} className="chip flex-1 py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5" style={{ background: '#FFFCF5', border: '1px solid #D9CEB8', color: '#2B2420' }}><I.Copy size={13} /> Copy</button>
+                <button onClick={downloadCSV} className="chip flex-1 py-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5" style={{ background: '#FFFCF5', border: '1px solid #D9CEB8', color: '#2B2420' }}><I.Download size={13} /> CSV</button>
+              </div>
+            </div>
+          )}
+
+          {toast && <div className="fixed bottom-28 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full text-xs font-medium shadow-lg z-30" style={{ background: '#6B3520', color: '#F5F0E6' }}>{toast}</div>}
+        </div>
+      );
+    };
+
+    /* ============================================================
+       APP — tabs + persistent active tab
+    ============================================================ */
+    const TABS = [
+      { id: 'pietro',      label: 'Pietro',    icon: 'Home',      color: '#8B3A2F' },
+      { id: 'luisa',       label: 'Luisa',     icon: 'Home',      color: '#1F3A3D' },
+      { id: 'maintenance', label: 'Schedule',  icon: 'Wrench',    color: '#2D2A25' },
+      { id: 'precheckin',  label: 'Check-in',  icon: 'Clipboard', color: '#6B3520' },
+    ];
+
+    const PIETRO_CONFIG = {
+      name: 'Pietro',
+      accentDark: '#2B2420', accentLight: '#3A2E27',
+      storageKey: 'villa-pietro-items',
+      versionKey: 'villa-pietro-seed-version',
+      seedBatches: PIETRO_SEEDS,
+      seedVersion: 10,
+    };
+    const LUISA_CONFIG = {
+      name: 'Luisa',
+      accentDark: '#1F3A3D', accentLight: '#2A4D50',
+      storageKey: 'villa-luisa-items',
+      versionKey: 'villa-luisa-seed-version',
+      seedBatches: LUISA_SEEDS,
+      seedVersion: 1,
+    };
+
+    const App = () => {
+      const [activeTab, setActiveTab] = useState(() => {
+        try { return localStorage.getItem('villa-active-tab') || 'pietro'; }
+        catch { return 'pietro'; }
+      });
+      useEffect(() => { try { localStorage.setItem('villa-active-tab', activeTab); } catch {} }, [activeTab]);
+
+      const activeColor = TABS.find(t => t.id === activeTab)?.color || '#2B2420';
+
+      return (
+        <div className="min-h-screen">
+          {/* Tab content — all mounted, only active visible (preserves form state) */}
+          <div style={{ display: activeTab === 'pietro' ? 'block' : 'none' }}>
+            <WalkthroughTracker config={PIETRO_CONFIG} />
+          </div>
+          <div style={{ display: activeTab === 'luisa' ? 'block' : 'none' }}>
+            <WalkthroughTracker config={LUISA_CONFIG} />
+          </div>
+          <div style={{ display: activeTab === 'maintenance' ? 'block' : 'none' }}>
+            <MaintenanceSchedule />
+          </div>
+          <div style={{ display: activeTab === 'precheckin' ? 'block' : 'none' }}>
+            <PreCheckin />
+          </div>
+
+          {/* Bottom tab bar — fixed, mobile-first */}
+          <nav className="fixed bottom-0 left-0 right-0 z-40" style={{ background: '#FFFCF5', borderTop: '1px solid #E5DCC9', paddingBottom: 'env(safe-area-inset-bottom, 0)' }}>
+            <div className="flex max-w-2xl mx-auto">
+              {TABS.map(t => {
+                const Icon = I[t.icon];
+                const isActive = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => setActiveTab(t.id)}
+                    className="chip flex-1 py-2.5 px-1 flex flex-col items-center gap-0.5 relative"
+                    style={{ color: isActive ? t.color : '#8A7F6E' }}
+                  >
+                    {isActive && (
+                      <div className="absolute top-0 left-1/2 -translate-x-1/2 h-0.5 w-8 rounded-full" style={{ background: t.color }} />
+                    )}
+                    <Icon size={18} />
+                    <span className="text-[10px] font-semibold tracking-wide" style={{ fontWeight: isActive ? 700 : 500 }}>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        </div>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
